@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["lib/**", "pubspec.yaml", "ios/**", "assets/**", ".github/workflows/**"]
+    paths: ["lib/**", "pubspec.yaml", "pubspec.lock", "ios/**", "assets/**", ".github/workflows/**"]
 jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
