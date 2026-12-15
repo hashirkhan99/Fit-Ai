@@ -73,7 +73,11 @@ class AuthService {
         case 'user-not-found':
         case 'wrong-password':
         case 'invalid-credential':
-          return 'Incorrect email or password.';
+        case 'INVALID_LOGIN_CREDENTIALS':
+          // Firebase gives the same answer for "no such account" and
+          // "wrong password", and for accounts made with Google (no password).
+          return 'Email or password is not correct. If you joined with Google, tap '
+              '"Continue with Google". Forgot it? Tap "Forgot password?" to set a new one.';
         case 'email-already-in-use':
           return 'An account already exists for this email.';
         case 'weak-password':
@@ -93,7 +97,9 @@ class AuthService {
         case 'account-exists-with-different-credential':
           return 'An account already exists with this email using another sign-in method.';
         default:
-          if ((e.message ?? '').toLowerCase().contains('certificate hash')) {
+          final msg = (e.message ?? '').toLowerCase();
+          if (msg.contains('certificate hash') || msg.contains('public encryption key') ||
+              msg.contains('generic idp')) {
             return 'Google sign-in is not set up for this phone build yet. Add your SHA-1 and SHA-256 fingerprints in Firebase (Project settings > Your apps > Add fingerprint), then download google-services.json again.';
           }
           return e.message ?? 'Something went wrong. Please try again.';
