@@ -6,6 +6,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 class AuthService {
   static FirebaseAuth get _auth => FirebaseAuth.instance;
 
+  /// Uid of the signed-in user, or '' when nobody is signed in.
+  static String get currentUid => _auth.currentUser?.uid ?? '';
+
   static Future<void> signIn(String email, String password) =>
       _auth.signInWithEmailAndPassword(email: email.trim(), password: password);
 

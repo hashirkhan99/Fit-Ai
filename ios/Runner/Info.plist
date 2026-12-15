@@ -66,5 +66,24 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<!-- Google sign-in returns to the app through these. -->
+				<string>com.googleusercontent.apps.894944436375-dq6vb0aklm536gjpob31k5gb1ogou5bo</string>
+				<string>app-1-894944436375-ios-31d3ede5f3b9ab983c09d2</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Fitai uses your location to show gyms near you.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Fitai uses the camera to scan your meals and your body.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Fitai lets you pick a meal or body photo from your gallery.</string>
 </dict>
 </plist>

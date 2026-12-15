@@ -1,8 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import '../services/auth_service.dart';
+import '../services/fitness_store.dart';
 import '../services/meal_store.dart';
+import '../views/hub_view.dart';
 import '../widgets/glass_widgets.dart';
+import '../services/meal_log.dart';
+import '../services/plan_service.dart';
+import 'gyms_screen.dart';
+import 'meal_schedule_screen.dart';
+import 'plan_screen.dart';
 
 const _blue = Color(0xFF64B5F6);
 const _pink = Color(0xFFE57AB8);
@@ -31,6 +39,10 @@ class AnalyticsScreen extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 130),
                     sliver: SliverList(
                       delegate: SliverChildListDelegate([
+                        _hubCard(),
+                        const SizedBox(height: 12),
+                        _planAndGymRow(),
+                        const SizedBox(height: 12),
                         _fuelCard(s),
                         const SizedBox(height: 22),
                         _title('Health snapshot', 'Based on your profile'),
@@ -64,6 +76,171 @@ class AnalyticsScreen extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+
+  /// Two small cards: the AI plan (with the saved body scan) and gyms nearby.
+  Widget _planAndGymRow() {
+    return AnimatedBuilder(
+      animation: FitnessStore.instance,
+      builder: (context, _) {
+        final f = FitnessStore.instance;
+        final scan = f.latestScan;
+        final plan = f.plan;
+        final planSub = plan != null
+            ? '${plan.workoutDays} workouts / week'
+            : (scan != null ? 'Body scan saved • create plan' : 'Scan your body first');
+        return Column(
+          children: [
+            _mealScheduleCard(plan),
+            const SizedBox(height: 12),
+            IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _miniCard(
+                  icon: Icons.auto_awesome_rounded,
+                  color: kGreen,
+                  title: 'My AI Plan',
+                  sub: planSub,
+                  badge: plan != null && (plan.remindWorkouts || plan.remindMeals)
+                      ? Icons.notifications_active_rounded
+                      : null,
+                  onTap: () => Get.to(() => const PlanScreen()),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _miniCard(
+                  icon: Icons.location_on_rounded,
+                  color: _blue,
+                  title: 'Gyms near me',
+                  sub: 'Find & get directions',
+                  onTap: () => Get.to(() => const GymsScreen()),
+                ),
+              ),
+            ],
+          ),
+        ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Big card: today's next meal from the AI meal schedule.
+  Widget _mealScheduleCard(FitnessPlan? plan) {
+    return AnimatedBuilder(
+      animation: MealLog.instance,
+      builder: (context, _) {
+        final now = DateTime.now();
+        final today = dayOnly(now);
+        String title = 'Meal schedule';
+        String sub = 'AI nutritionist: what to eat and when';
+        var done = 0, total = 0;
+        if (plan != null) {
+          final menu = plan.mealsFor(now.weekday);
+          total = menu.length;
+          String? next;
+          for (var i = 0; i < menu.length; i++) {
+            final s = MealLog.instance.state(today, i, menu[i], now);
+            if (s == SlotState.eaten || s == SlotState.other) done++;
+            if (next == null && (s == SlotState.dueNow || s == SlotState.upcoming)) {
+              next = '${menu[i].label} at ${menu[i].time} • ${menu[i].idea}';
+            }
+          }
+          sub = next ?? 'All meals done for today 🎉';
+          title = 'Today\'s meals  $done/$total';
+        }
+        return GlassCard(
+          onTap: () => Get.to(() => const MealScheduleScreen()),
+          tint: kOrange,
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(color: kOrange.withOpacity(0.18), shape: BoxShape.circle),
+                child: const Icon(Icons.restaurant_menu_rounded, color: kOrange, size: 24),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 2),
+                    Text(sub,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white60, fontSize: 12.5, height: 1.3)),
+                  ],
+                ),
+              ),
+              const Icon(Icons.calendar_month_rounded, color: Colors.white54),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _miniCard({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String sub,
+    required VoidCallback onTap,
+    IconData? badge,
+  }) {
+    return GlassCard(
+      onTap: onTap,
+      tint: color,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: color, size: 24),
+              const Spacer(),
+              if (badge != null) Icon(badge, color: color, size: 16),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 2),
+          Text(sub, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
+  Widget _hubCard() {
+    return GlassCard(
+      onTap: () => Get.to(() => const HubView()),
+      tint: kGreen,
+      padding: const EdgeInsets.all(16),
+      child: const Row(
+        children: [
+          Icon(Icons.groups_rounded, color: kGreen, size: 28),
+          SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Fitness Hub',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                SizedBox(height: 2),
+                Text('Challenges, announcements and workout schedule',
+                    style: TextStyle(color: Colors.white60, fontSize: 12.5)),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right_rounded, color: Colors.white54),
+        ],
       ),
     );
   }

@@ -10,3 +10,9 @@ const kGeminiChatModel = 'gemini-3.8-flash';
 /// Backup models. If the main model is busy ("high demand") or unavailable, the app
 /// automatically tries these one by one. Check current names in Google AI Studio.
 const kGeminiFallbackModels = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+
+/// Optional: a Google Maps Platform key with "Places API (New)" switched on.
+/// With it, Gyms near me shows Google's full gym list (best for Pakistan).
+/// Left empty, the app uses free OpenStreetMap data, and Google Maps itself
+/// is one tap away.
+const kGooglePlacesApiKey = String.fromEnvironment('GOOGLE_PLACES_API_KEY');

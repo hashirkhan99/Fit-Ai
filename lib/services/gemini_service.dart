@@ -1,39 +1,53 @@
-import 'dart:convert';
 import 'dart:typed_data';
-import 'package:google_generative_ai/google_generative_ai.dart';
+import 'gemini_client.dart';
 
+/// Thrown when the photo does not show food or a drink.
+class NotFoodException implements Exception {
+  NotFoodException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Sends one food photo to Gemini and returns the nutrition analysis as JSON.
+/// GeminiClient tries the fastest model first, then backup models if one is busy.
 class GeminiService {
-  // Paste your Gemini API key from Google AI Studio here
-  static const String _apiKey = String.fromEnvironment('GEMINI_API_KEY');
+  static const _prompt = '''
+You are an expert nutritionist and visual food analyst for the Fitai app.
+Analyse the food or drink in the photo and reply with ONLY valid JSON in exactly this shape (no markdown, no extra text):
+{
+  "is_food": true,
+  "not_food_reason": "",
+  "dish_name": "string",
+  "estimated_calories": 0,
+  "macros": {"protein_g": 0, "carbs_g": 0, "fat_g": 0},
+  "recommendation": "Consume",
+  "score_out_of_10": 0,
+  "ai_feedback": "1-2 sentences on health impact"
+}
 
-  final GenerativeModel _model;
-
-  GeminiService()
-      : _model = GenerativeModel(
-    model: 'gemini-3.8-flash',
-    apiKey: _apiKey,
-    systemInstruction: Content.system(
-      'You are an expert nutritionist and visual food analyst for the Fitai app. '
-          'Analyze the provided food image and return a strictly valid JSON object matching this schema: '
-          '{"dish_name": "string", "estimated_calories": number, "macros": {"protein_g": number, "carbs_g": number, "fat_g": number}, '
-          '"recommendation": "Consume" | "Avoid" | "Moderate", "score_out_of_10": number, "ai_feedback": "string (1-2 sentences on health impact)"}',
-    ),
-    generationConfig: GenerationConfig(
-      responseMimeType: 'application/json',
-    ),
-  );
+Rules:
+- If the photo does not clearly show food or a drink, set "is_food" to false, explain briefly in "not_food_reason", and set all numbers to 0.
+- Estimate for the whole portion visible in the photo. If several dishes are shown, add them up and name the meal.
+- "recommendation" is exactly one of: Consume, Moderate, Avoid.
+- "score_out_of_10" is a whole number from 0 to 10 (10 is the healthiest).
+- Calories and macros are whole numbers. Keep "ai_feedback" under 35 words.
+''';
 
   Future<Map<String, dynamic>> analyzeMeal(Uint8List imageBytes) async {
-    final prompt = TextPart('Analyze this food image.');
-    final imagePart = DataPart('image/jpeg', imageBytes);
-
-    final response = await _model.generateContent([
-      Content.multi([prompt, imagePart])
-    ]);
-
-    if (response.text != null && response.text!.isNotEmpty) {
-      return jsonDecode(response.text!) as Map<String, dynamic>;
+    final result = await GeminiClient.json(
+      [
+        {'text': _prompt},
+        GeminiClient.imagePart(imageBytes),
+      ],
+      maxTokens: 1024,
+    );
+    if (result['is_food'] == false) {
+      final why = (result['not_food_reason'] ?? '').toString().trim();
+      throw NotFoodException(why.isNotEmpty
+          ? 'No food found. $why'
+          : 'No food found in this photo. Please take a photo of your meal.');
     }
-    throw Exception('Failed to parse AI response');
+    return result;
   }
 }

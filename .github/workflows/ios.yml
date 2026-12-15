@@ -1,0 +1,29 @@
+# Builds an unsigned iPhone app (.ipa) on GitHub's Mac. Every push to main
+# makes a fresh copy: open the Actions tab, pick the run, download "FitAi-iOS".
+# Install it with Sideloadly or AltStore (they sign it with your Apple ID).
+name: iOS unsigned IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["lib/**", "pubspec.yaml", "ios/**", "assets/**", ".github/workflows/**"]
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - run: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -qr FitAi-iOS-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FitAi-iOS
+          path: FitAi-iOS-unsigned.ipa

@@ -1,8 +1,5 @@
-import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
-import 'package:http/http.dart' as http;
-import '../config/ai_config.dart';
+import 'gemini_client.dart';
 import 'meal_store.dart';
 
 // ======================= RESULT MODELS =======================
@@ -43,18 +40,27 @@ class ExerciseTip {
     required this.target,
     required this.sets,
     required this.why,
+    this.how = '',
+    this.level = '',
+    this.videoQuery = '',
   });
 
   final String name;
   final String target;
   final String sets;
   final String why;
+  final String how; // one form cue
+  final String level; // easy / medium / hard
+  final String videoQuery; // YouTube search for a good tutorial
 
   factory ExerciseTip.fromJson(Map<String, dynamic> j) => ExerciseTip(
         name: (j['name'] ?? 'Exercise').toString(),
         target: (j['target'] ?? '').toString(),
         sets: (j['sets'] ?? '').toString(),
         why: (j['why'] ?? '').toString(),
+        how: (j['how'] ?? '').toString(),
+        level: (j['level'] ?? '').toString().toLowerCase(),
+        videoQuery: (j['video_query'] ?? '').toString(),
       );
 }
 
@@ -74,6 +80,7 @@ class BodyReport {
     required this.bodyFat,
     required this.overall,
     required this.priorities,
+    this.raw = const {},
   });
 
   final bool valid;
@@ -90,6 +97,9 @@ class BodyReport {
   final String bodyFat; // low | healthy | slightly high | high | very high (rough visual estimate)
   final int overall; // 0-100 general fitness and health outlook
   final List<String> priorities;
+
+  /// The AI answer as received, so the report can be saved and rebuilt later.
+  final Map<String, dynamic> raw;
 
   factory BodyReport.fromJson(Map<String, dynamic> j) {
     List<T> list<T>(dynamic v, T Function(Map<String, dynamic>) f) {
@@ -125,6 +135,7 @@ class BodyReport {
           .clamp(0, 100)
           .toInt(),
       priorities: strings(j['health_priorities']),
+      raw: j,
     );
   }
 }
@@ -170,7 +181,7 @@ class BodyScanService {
     }
   ],
   "exercises": [
-    { "name": "Chin tucks", "target": "Neck", "sets": "3 x 10", "why": "short reason" }
+    { "name": "Chin tucks", "target": "Neck", "sets": "3 x 10", "why": "short reason", "how": "one form cue", "level": "easy", "video_query": "chin tucks forward head posture physiotherapist tutorial" }
   ],
   "avoid": ["habit or movement to avoid"],
   "see_professional": ""
@@ -198,152 +209,19 @@ Rules:
 - "x" and "y" are the approximate position of each issue on the photo as fractions from 0 to 1 (x from the left edge, y from the top edge).
 - "severity" is one of: mild, moderate, notable.
 - "posture_score" is 0 to 100 (100 is ideal posture).
-- At most 4 posture_issues, 4 exercises, 3 avoid items and 3 strengths. Keep every text field under 20 words.
+- At most 4 posture_issues, 5 exercises, 3 avoid items and 3 strengths. Order exercises from most to least important for this body.
+- "level" is one of easy, medium, hard. "how" is one short form cue. "video_query" is a short English YouTube search that finds a clear tutorial from a physiotherapist or certified coach for exactly this exercise (include words like "proper form", "physiotherapist" or "beginner tutorial"). Keep every text field under 20 words.
 - Exercises must suit the user profile and the build you see, be doable at home or in a gym, and include sets and reps or time. For higher body weight prefer joint-friendly, low-impact options (walking, cycling, swimming, chair squats, wall push-ups) and put high-impact moves in "avoid".
 
 User profile: ${p.gender}, age ${p.age}, height ${p.heightCm.round()} cm, weight ${p.weightKg.round()} kg, goal "${p.goal}", activity "${p.activity}".
 ''';
   }
 
-  static String _mime(Uint8List b) {
-    if (b.length > 12) {
-      if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) return 'image/png';
-      if (b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 && b[8] == 0x57) {
-        return 'image/webp';
-      }
-    }
-    return 'image/jpeg';
-  }
-
-  static const _fastModel = 'gemini-3.5-flash-lite';
-
   static Future<BodyReport> analyze(Uint8List photo) async {
-    if (kGeminiApiKey.startsWith('PASTE')) {
-      throw Exception('Add your Gemini API key in lib/config/ai_config.dart');
-    }
-    final body = {
-      'contents': [
-        {
-          'role': 'user',
-          'parts': [
-            {'text': _prompt()},
-            {
-              'inlineData': {'mimeType': _mime(photo), 'data': base64Encode(photo)}
-            },
-          ],
-        }
-      ],
-      'generationConfig': {
-        'maxOutputTokens': 2048,
-        'responseMimeType': 'application/json',
-      },
-    };
-
-    // Fastest model first; if it is busy, move on immediately instead of waiting.
-    final models = {_fastModel, kGeminiChatModel, ...kGeminiFallbackModels}.toList();
-    for (var round = 0; round < 2; round++) {
-      for (final model in models) {
-        try {
-          return await _call(model, body);
-        } on _Retryable {
-          // busy: next model
-        } on _SkipModel {
-          // unknown model: next model
-        }
-      }
-      if (round == 0) await Future.delayed(const Duration(milliseconds: 1200));
-    }
-    throw Exception('The AI is very busy right now. Please try again in a minute.');
-  }
-
-  static Future<BodyReport> _call(String model, Map<String, dynamic> body,
-      {bool thinking = true}) async {
-    final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent');
-    // Low "thinking" makes the answer much faster.
-    final config = Map<String, dynamic>.from(body['generationConfig'] as Map);
-    if (thinking) config['thinkingConfig'] = {'thinkingLevel': 'low'};
-    final sendBody = {...body, 'generationConfig': config};
-    final http.Response res;
-    try {
-      res = await http
-          .post(
-            uri,
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': kGeminiApiKey,
-            },
-            body: jsonEncode(sendBody),
-          )
-          .timeout(const Duration(seconds: 45));
-    } on TimeoutException {
-      throw _Retryable();
-    } catch (_) {
-      throw Exception('No internet connection.');
-    }
-
-    dynamic data;
-    try {
-      data = jsonDecode(utf8.decode(res.bodyBytes));
-    } catch (_) {
-      data = null;
-    }
-
-    if (res.statusCode != 200) {
-      final msg = (data is Map && data['error'] is Map)
-          ? (data['error']['message'] ?? '').toString()
-          : '';
-      final low = msg.toLowerCase();
-      if (res.statusCode == 400 && thinking && low.contains('thinking')) {
-        return _call(model, body, thinking: false); // this model rejects the setting
-      }
-      if (const [429, 500, 502, 503, 504].contains(res.statusCode) ||
-          low.contains('high demand') ||
-          low.contains('overloaded')) {
-        throw _Retryable();
-      }
-      if (res.statusCode == 404) throw _SkipModel();
-      if (res.statusCode == 400 && low.contains('api key')) {
-        throw Exception('The Gemini API key is not valid. Check lib/config/ai_config.dart.');
-      }
-      throw Exception(msg.isNotEmpty ? msg : 'AI error (${res.statusCode}).');
-    }
-
-    dynamic parts;
-    if (data is Map) {
-      parts = data['candidates']?[0]?['content']?['parts'];
-      final block = data['promptFeedback']?['blockReason'];
-      if (parts == null && block != null) {
-        throw Exception('The AI could not analyse this photo. Try a different photo.');
-      }
-    }
-    if (parts is List) {
-      final text = parts
-          .where((p) => p is Map && p['text'] is String && p['thought'] != true)
-          .map((p) => p['text'] as String)
-          .join()
-          .trim();
-      if (text.isNotEmpty) {
-        try {
-          final json = jsonDecode(_clean(text));
-          if (json is Map) return BodyReport.fromJson(Map<String, dynamic>.from(json));
-        } catch (_) {
-          throw _Retryable(); // broken JSON: ask again
-        }
-      }
-    }
-    throw _Retryable();
-  }
-
-  static String _clean(String t) {
-    var s = t.trim();
-    if (s.startsWith('```')) {
-      s = s.replaceFirst(RegExp(r'^```[a-zA-Z]*'), '').replaceFirst(RegExp(r'```$'), '');
-    }
-    return s.trim();
+    final json = await GeminiClient.json([
+      {'text': _prompt()},
+      GeminiClient.imagePart(photo),
+    ]);
+    return BodyReport.fromJson(json);
   }
 }
-
-class _Retryable implements Exception {}
-
-class _SkipModel implements Exception {}

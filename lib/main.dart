@@ -1,23 +1,35 @@
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 import 'firebase_options.dart';
 import 'screens/ai_screen.dart';
 import 'screens/body_scanner_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/meal_schedule_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/scanner_screen.dart';
 import 'screens/stats_screen.dart';
 import 'services/auth_service.dart';
+import 'services/fitness_store.dart';
 import 'services/meal_store.dart';
+import 'services/notification_service.dart';
+import 'services/plan_reminders.dart';
+import 'utils/hub_binding.dart';
 import 'widgets/ai_widgets.dart';
 import 'widgets/glass_widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  if (!kIsWeb) {
+    // Must be registered before runApp so pushes reach a closed app.
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+  }
   runApp(const FitaiApp());
 }
 
@@ -26,7 +38,8 @@ class FitaiApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    // GetMaterialApp gives GetX its navigator (Get.to, Get.snackbar, Get.dialog).
+    return GetMaterialApp(
       title: 'Fitai',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -62,8 +75,13 @@ class _AuthGateState extends State<AuthGate> {
     _sub = FirebaseAuth.instance.authStateChanges().listen((user) {
       if (user == null) {
         MealStore.instance.detach();
+        FitnessStore.instance.detach();
+        HubBinding.dispose();
       } else {
         MealStore.instance.attach(user);
+        FitnessStore.instance.attach(user.uid);
+        // Start the hub's live listeners and push notifications.
+        HubBinding().dependencies();
       }
       if (mounted) {
         setState(() {
@@ -160,8 +178,33 @@ class MainNavigationScreen extends StatefulWidget {
   State<MainNavigationScreen> createState() => _MainNavigationScreenState();
 }
 
-class _MainNavigationScreenState extends State<MainNavigationScreen> {
+class _MainNavigationScreenState extends State<MainNavigationScreen> with WidgetsBindingObserver {
   int _currentIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Tapping a meal reminder opens the meal schedule.
+    PlanReminders.onTap = (payload) {
+      if (payload == 'meal') Get.to(() => const MealScheduleScreen());
+    };
+    PlanReminders.launchPayload().then((p) {
+      if (p == 'meal' && mounted) Get.to(() => const MealScheduleScreen());
+    }).catchError((_) {});
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Meal reminders cover the next 7 days: top them up when the app comes back.
+    if (state == AppLifecycleState.resumed) FitnessStore.instance.refreshReminders();
+  }
 
   // Tabs: 0 Home, 1 Scan, 2 Body Scan, 3 AI, 4 Profile
   final List<Widget> _screens = const [

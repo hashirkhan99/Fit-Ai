@@ -3,8 +3,11 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../services/body_scan_service.dart';
+import '../services/fitness_store.dart';
 import '../services/meal_store.dart';
 import '../widgets/glass_widgets.dart';
+import '../services/video_links.dart';
+import 'plan_screen.dart';
 
 /// Full-body photo -> posture problems, exercises and things to avoid.
 class BodyScannerScreen extends StatefulWidget {
@@ -27,8 +30,8 @@ class _BodyScannerScreenState extends State<BodyScannerScreen>
   String? _error;
   int _tab = 0; // 0 Overview, 1 Posture, 2 Exercises
   int? _selected; // selected posture issue
-
-  static const double _stageHeight = 440;
+  bool _savingScan = false;
+  bool _scanSaved = false; // this report is already on the profile
 
   @override
   void dispose() {
@@ -70,7 +73,12 @@ class _BodyScannerScreenState extends State<BodyScannerScreen>
     });
     try {
       final report = await BodyScanService.analyze(bytes);
-      if (mounted) setState(() => _report = report);
+      if (mounted) {
+        setState(() {
+          _report = report;
+          _scanSaved = false;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -154,169 +162,345 @@ class _BodyScannerScreenState extends State<BodyScannerScreen>
       backgroundColor: kBg,
       body: Stack(
         children: [
-          const Positioned(
-              left: -130, top: -60, child: GlowOrb(size: 400, color: Color(0xFF2E7D32))),
-          const Positioned(right: -150, top: 420, child: GlowOrb(size: 400, color: kOrange)),
-          SingleChildScrollView(
+          // Animated scan chamber behind everything (like the food scanner's rug).
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _anim,
+                builder: (context, _) => CustomPaint(painter: _ChamberPainter(_anim.value)),
+              ),
+            ),
+          ),
+          ListView(
             physics: const BouncingScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(16, top + 10, 16, 130),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _header(),
-                const SizedBox(height: 12),
-                _privacyNote(),
+            padding: EdgeInsets.fromLTRB(16, top + 8, 16, 130),
+            children: [
+              _titleBar(),
+              const SizedBox(height: 18),
+              _scanPod(),
+              const SizedBox(height: 18),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 350),
+                child: _scanning
+                    ? _loadingCard()
+                    : (_bytes == null
+                        ? _idleCard()
+                        : KeyedSubtree(key: const ValueKey('act'), child: _actions())),
+              ),
+              if (_error != null) ...[
                 const SizedBox(height: 14),
-                _stage(),
-                const SizedBox(height: 14),
-                _actions(),
-                if (_error != null) ...[
-                  const SizedBox(height: 14),
-                  _errorCard(),
-                ],
-                if (_report != null) ...[
-                  const SizedBox(height: 18),
-                  if (!_report!.valid) _invalidCard() else ..._results(),
-                ],
+                _errorCard(),
+              ],
+              if (_report != null) ...[
                 const SizedBox(height: 18),
-                const Center(
-                  child: Text(
-                    'AI estimates only. Not medical advice. See a professional for pain or injury.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white30, fontSize: 11, height: 1.4),
-                  ),
-                ),
+                if (!_report!.valid) _invalidCard() else ..._results(),
               ],
-            ),
+              const SizedBox(height: 18),
+              const Center(
+                child: Text(
+                  'AI estimates only. Not medical advice. See a professional for pain or injury.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white30, fontSize: 11, height: 1.4),
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  // ======================= HEADER =======================
+  // ======================= TITLE =======================
 
-  Widget _header() {
-    return Row(
-      children: [
-        Expanded(
-          child: GlassCard(
-            radius: 30,
-            blur: 16,
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: kGreen.withOpacity(0.18),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.accessibility_new_rounded, size: 20, color: kGreen),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Body Scanner',
-                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                      Text('Posture and exercise check',
-                          style: TextStyle(fontSize: 11.5, color: Colors.white60)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        GlassCard(
-          onTap: _bytes == null ? _showTips : _reset,
-          radius: 24,
-          blur: 14,
-          padding: const EdgeInsets.all(14),
-          child: Icon(_bytes == null ? Icons.info_outline_rounded : Icons.refresh_rounded,
-              size: 22),
-        ),
-      ],
-    );
-  }
-
-  Widget _privacyNote() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: kGreen.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: kGreen.withOpacity(0.25)),
-      ),
-      child: const Row(
+  Widget _titleBar() {
+    return SizedBox(
+      height: 48,
+      child: Stack(
         children: [
-          Icon(Icons.lock_outline_rounded, size: 18, color: kGreen),
-          SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'Your photo is sent securely to Google Gemini for analysis. Fitai does not save it.',
-              style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.35),
+          Center(
+            child: GlassCard(
+              radius: 24,
+              blur: 14,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.accessibility_new_rounded, color: kGreen, size: 18),
+                  SizedBox(width: 8),
+                  Text('Scan your body', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                ],
+              ),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: GlassCard(
+              onTap: _bytes == null ? _showTips : (_scanning ? null : _reset),
+              radius: 24,
+              blur: 14,
+              padding: const EdgeInsets.all(12),
+              child: Icon(_bytes == null ? Icons.info_outline_rounded : Icons.refresh_rounded, size: 21),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  // ======================= PANEL CARDS =======================
+
+  Widget _idleCard() {
+    return GlassCard(
+      key: const ValueKey('idle'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Strike your pose', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 6),
+          const Text(
+            'One full-body photo and the AI checks your posture, body build and balance, '
+            'then builds a workout for you with coach videos.',
+            style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _chip('Posture score', kGreen),
+              _chip('Body build', kOrange),
+              _chip('Problem areas', Colors.redAccent),
+              _chip('Workout + videos', const Color(0xFF64B5F6)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 52,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: kGreen,
+                      foregroundColor: Colors.black,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+                    ),
+                    onPressed: () => _pick(ImageSource.camera),
+                    icon: const Icon(Icons.camera_alt_rounded, size: 20),
+                    label: const Text('Scan body',
+                        style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              GlassCard(
+                onTap: () => _pick(ImageSource.gallery),
+                radius: 26,
+                blur: 12,
+                padding: const EdgeInsets.all(15),
+                child: const Icon(Icons.photo_library_outlined, size: 22),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Row(
+            children: [
+              Icon(Icons.lock_outline_rounded, size: 14, color: Colors.white38),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text('Sent securely to Google Gemini. Only saved if you tap Save.',
+                    style: TextStyle(color: Colors.white38, fontSize: 11.5)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _loadingCard() {
+    const steps = ['Finding your body outline', 'Checking posture and balance', 'Picking your exercises'];
+    return GlassCard(
+      key: const ValueKey('loading'),
+      child: AnimatedBuilder(
+        animation: _anim,
+        builder: (context, _) {
+          final step = (DateTime.now().second ~/ 4) % steps.length;
+          return Row(
+            children: [
+              const SizedBox(
+                width: 26,
+                height: 26,
+                child: CircularProgressIndicator(strokeWidth: 3, color: kGreen),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Analyzing your body',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 2),
+                    Text('${steps[step]}...', style: const TextStyle(fontSize: 12, color: Colors.white60)),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
   // ======================= STAGE =======================
 
-  Widget _stage() {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(36),
-      child: Container(
-        height: _stageHeight,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF1E2420), Color(0xFF141714)],
-          ),
-          border: Border.all(color: Colors.white.withOpacity(0.12), width: 1.2),
-          borderRadius: BorderRadius.circular(36),
-        ),
-        child: LayoutBuilder(
-          builder: (context, c) {
-            final box = Size(c.maxWidth, c.maxHeight);
-            return Stack(
-              fit: StackFit.expand,
+  Widget _scanPod() {
+    return LayoutBuilder(builder: (context, c) {
+      final w = c.maxWidth;
+      final podW = math.min(w * 0.70, 300.0);
+      final podH = podW * 1.45;
+      final left = (w - podW) / 2;
+      final r = _report != null && _report!.valid ? _report : null;
+      final side = math.max(0.0, left - 24);
+
+      Widget hud(String a, String b, Color col) => GlassCard(
+            radius: 16,
+            blur: 12,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                // Holographic grid + platform ring (like the reference)
-                CustomPaint(painter: _GridPainter()),
-                if (_bytes == null)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _pick(ImageSource.camera),
-                    child: _emptyStage(),
-                  )
-                else
-                  ..._photoLayers(box),
+                Text(a,
+                    style: const TextStyle(fontSize: 9.5, color: Colors.white54, fontWeight: FontWeight.w700)),
+                Text(b, style: TextStyle(fontSize: 13, color: col, fontWeight: FontWeight.w900)),
               ],
-            );
-          },
+            ),
+          );
+
+      return SizedBox(
+        height: podH + 46,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            // Glowing platform the pod stands on
+            Positioned(
+              left: left - podW * 0.22,
+              width: podW * 1.44,
+              top: podH - 22,
+              height: 70,
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _anim,
+                  builder: (context, _) => CustomPaint(painter: _PlatformPainter(_anim.value, _scanning)),
+                ),
+              ),
+            ),
+            // The pod
+            Positioned(
+              left: left,
+              top: 0,
+              width: podW,
+              height: podH,
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(34),
+                  boxShadow: [
+                    BoxShadow(
+                        color: kGreen.withOpacity(_scanning ? 0.45 : 0.18), blurRadius: 40, spreadRadius: 2),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(34),
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xFF16201A), Color(0xFF0C110D)],
+                      ),
+                    ),
+                    child: LayoutBuilder(builder: (context, bc) {
+                      final box = Size(bc.maxWidth, bc.maxHeight);
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          CustomPaint(painter: _GridPainter()),
+                          if (_bytes == null)
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => _pick(ImageSource.camera),
+                              child: _emptyStage(),
+                            )
+                          else
+                            ..._photoLayers(box),
+                        ],
+                      );
+                    }),
+                  ),
+                ),
+              ),
+            ),
+            // Neon rim + corner brackets
+            Positioned(
+              left: left - 6,
+              top: -6,
+              width: podW + 12,
+              height: podH + 12,
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _anim,
+                  builder: (context, _) => CustomPaint(painter: _PodFramePainter(_anim.value, _scanning)),
+                ),
+              ),
+            ),
+            // Floating HUD chips
+            if (r != null) ...[
+              Positioned(left: side, top: podH * 0.10, child: hud('POSTURE', '${r.score}/100', _scoreColor(r.score))),
+              if (r.buildType.isNotEmpty)
+                Positioned(
+                    right: side, top: podH * 0.42, child: hud('BUILD', _cap(r.buildType), _buildColor(r.buildType))),
+              Positioned(
+                  left: side,
+                  top: podH * 0.70,
+                  child: hud('ISSUES', '${r.issues.length} found', r.issues.isEmpty ? kGreen : kOrange)),
+            ] else if (_bytes == null) ...[
+              Positioned(left: side, top: podH * 0.12, child: hud('STEP 1', 'Head to feet', kGreen)),
+              Positioned(right: side, top: podH * 0.46, child: hud('STEP 2', '2 m away', kGreen)),
+              Positioned(left: side, top: podH * 0.74, child: hud('STEP 3', 'Arms relaxed', kGreen)),
+            ],
+          ],
         ),
-      ),
-    );
+      );
+    });
   }
 
   Widget _emptyStage() {
     return AnimatedBuilder(
       animation: _anim,
       builder: (context, _) {
-        final pulse = 1 + 0.05 * math.sin(_anim.value * 2 * math.pi);
+        final t = _anim.value;
+        final pulse = 1 + 0.05 * math.sin(t * 2 * math.pi);
+        final y = (math.sin(t * 2 * math.pi) + 1) / 2;
         return Stack(
           fit: StackFit.expand,
           children: [
             CustomPaint(painter: _SilhouettePainter()),
+            // Slow scan sweep over the outline
             Align(
-              alignment: const Alignment(0, 0.82),
+              alignment: Alignment(0, -0.9 + 1.5 * y),
+              child: Container(
+                height: 2,
+                margin: const EdgeInsets.symmetric(horizontal: 18),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [Colors.transparent, kGreen, Colors.transparent]),
+                  boxShadow: [BoxShadow(color: kGreen.withOpacity(0.6), blurRadius: 12)],
+                ),
+              ),
+            ),
+            Align(
+              alignment: const Alignment(0, 0.86),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -326,18 +510,14 @@ class _BodyScannerScreenState extends State<BodyScannerScreen>
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: Colors.white.withOpacity(0.12),
-                        border: Border.all(color: Colors.white.withOpacity(0.3)),
+                        color: kGreen,
+                        boxShadow: [BoxShadow(color: kGreen.withOpacity(0.5), blurRadius: 18)],
                       ),
-                      child: const Icon(Icons.camera_alt_rounded, size: 26),
+                      child: const Icon(Icons.camera_alt_rounded, size: 24, color: Colors.black),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  const Text('Tap to scan your body',
-                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                  const SizedBox(height: 2),
-                  const Text('Stand 2 m away, full body in frame',
-                      style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  const SizedBox(height: 8),
+                  const Text('Tap to scan', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
                 ],
               ),
             ),
@@ -572,6 +752,8 @@ class _BodyScannerScreenState extends State<BodyScannerScreen>
   List<Widget> _results() {
     final r = _report!;
     return [
+      _saveCard(r),
+      const SizedBox(height: 14),
       _segmented(r),
       const SizedBox(height: 14),
       AnimatedSwitcher(
@@ -586,8 +768,82 @@ class _BodyScannerScreenState extends State<BodyScannerScreen>
     ];
   }
 
+  // ======================= SAVE TO PROFILE =======================
+
+  Future<void> _saveScan(BodyReport r) async {
+    final bytes = _bytes;
+    if (bytes == null || _savingScan || _scanSaved) return;
+    setState(() => _savingScan = true);
+    try {
+      await FitnessStore.instance.saveScan(r, bytes);
+      if (mounted) setState(() => _scanSaved = true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Colors.redAccent,
+          content: Text('Could not save this scan: ${e.toString().replaceFirst('Exception: ', '')}'),
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _savingScan = false);
+    }
+  }
+
+  void _openPlan() =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PlanScreen()));
+
+  Widget _saveCard(BodyReport r) {
+    final saved = _scanSaved;
+    return GlassCard(
+      tint: kGreen,
+      padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+      child: Row(
+        children: [
+          Icon(saved ? Icons.verified_rounded : Icons.bookmark_add_rounded, color: kGreen, size: 26),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(saved ? 'Saved to your profile' : 'Save this scan',
+                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                const SizedBox(height: 2),
+                Text(
+                  saved
+                      ? 'Now let the AI build your diet and workout plan from it.'
+                      : 'Keep it on your profile so the AI can plan your food and exercise.',
+                  style: const TextStyle(color: Colors.white60, fontSize: 12.5, height: 1.3),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          SizedBox(
+            height: 40,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kGreen,
+                foregroundColor: Colors.black,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              ),
+              onPressed: _savingScan ? null : (saved ? _openPlan : () => _saveScan(r)),
+              child: _savingScan
+                  ? const SizedBox(
+                      width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                  : Text(saved ? 'My plan' : 'Save',
+                      style: const TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _segmented(BodyReport r) {
-    final labels = ['Overview', 'Posture (${r.issues.length})', 'Exercises (${r.exercises.length})'];
+    final labels = ['Overview', 'Posture (${r.issues.length})', 'Workout (${r.exercises.length})'];
     return GlassCard(
       radius: 28,
       blur: 16,
@@ -640,8 +896,13 @@ class _BodyScannerScreenState extends State<BodyScannerScreen>
   Widget _overview(BodyReport r) {
     final sc = _scoreColor(r.score);
     final label = r.score >= 80 ? 'Good posture' : (r.score >= 60 ? 'Room to improve' : 'Needs attention');
+    final progress = _progressCard(r);
     return Column(
       children: [
+        if (progress != null) ...[
+          progress,
+          const SizedBox(height: 12),
+        ],
         if (r.buildType.isNotEmpty || r.overall > 0) ...[
           _bodyOverview(r),
           const SizedBox(height: 12),
@@ -984,60 +1245,220 @@ class _BodyScannerScreenState extends State<BodyScannerScreen>
     );
   }
 
-  // ---- Exercises ----
+  // ---- Workout: exercises with coach videos ----
   Widget _exerciseList(BodyReport r) {
     if (r.exercises.isEmpty) {
       return GlassCard(
-        child: const Text('No exercises suggested for this photo.',
-            style: TextStyle(color: Colors.white70)),
+        child: const Text('No exercises suggested for this photo.', style: TextStyle(color: Colors.white70)),
       );
     }
     return Column(
       children: [
+        GlassCard(
+          tint: const Color(0xFFFF0033),
+          opacity: 0.08,
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: const BoxDecoration(color: Color(0xFFFF0033), shape: BoxShape.circle),
+                child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Your routine: ${r.exercises.length} moves',
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 2),
+                    const Text('Picked for your body. Tap "Watch" for a coach video on YouTube.',
+                        style: TextStyle(fontSize: 12, color: Colors.white60, height: 1.3)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
         for (var i = 0; i < r.exercises.length; i++) ...[
-          if (i > 0) const SizedBox(height: 12),
-          _exerciseCard(r.exercises[i]),
+          const SizedBox(height: 12),
+          _exerciseCard(i, r.exercises[i]),
         ],
+        const SizedBox(height: 12),
+        GlassCard(
+          onTap: _scanSaved ? _openPlan : () => _saveScan(r),
+          tint: kGreen,
+          child: Row(
+            children: [
+              const Icon(Icons.calendar_month_rounded, color: kGreen),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  _scanSaved
+                      ? 'Open My AI Plan to get these in a weekly schedule with reminders'
+                      : 'Save this scan so the AI puts these into your weekly plan',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, height: 1.35),
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+            ],
+          ),
+        ),
       ],
     );
   }
 
-  Widget _exerciseCard(ExerciseTip e) {
+  Color _levelColor(String l) => l == 'hard' ? Colors.redAccent : (l == 'medium' ? kOrange : kGreen);
+
+  Widget _exerciseCard(int i, ExerciseTip e) {
     return GlassCard(
       radius: 28,
-      child: Row(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration:
-                BoxDecoration(color: kGreen.withOpacity(0.16), shape: BoxShape.circle),
-            child: const Icon(Icons.fitness_center_rounded, size: 20, color: kGreen),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(e.name,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [kGreen, kGreen.withOpacity(0.55)]),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text('${i + 1}',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: Colors.black)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (e.target.isNotEmpty) _chip(e.target, kOrange),
-                    if (e.sets.isNotEmpty) _chip(e.sets, kGreen),
+                    Text(e.name, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (e.sets.isNotEmpty) _chip(e.sets, kGreen),
+                        if (e.target.isNotEmpty) _chip(e.target, kOrange),
+                        if (e.level.isNotEmpty) _chip(_cap(e.level), _levelColor(e.level)),
+                      ],
+                    ),
                   ],
                 ),
-                if (e.why.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(e.why,
-                      style: const TextStyle(
-                          fontSize: 12.5, color: Colors.white60, height: 1.4)),
-                ],
+              ),
+            ],
+          ),
+          if (e.why.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(e.why, style: const TextStyle(fontSize: 12.5, color: Colors.white70, height: 1.4)),
+          ],
+          if (e.how.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.tips_and_updates_rounded, size: 15, color: kGreen),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(e.how, style: const TextStyle(fontSize: 12.5, color: Colors.white, height: 1.35)),
+                ),
               ],
             ),
+          ],
+          const SizedBox(height: 12),
+          GestureDetector(
+            onTap: () => openExerciseVideo(e.name, e.videoQuery),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.35),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFF0033),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 18),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Watch how to do it',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                        Text(
+                          e.videoQuery.isNotEmpty ? e.videoQuery : '${e.name} proper form tutorial',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11, color: Colors.white54),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.open_in_new_rounded, size: 16, color: Colors.white54),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---- Progress against the last saved scan ----
+  Widget? _progressCard(BodyReport r) {
+    final last = FitnessStore.instance.latestScan;
+    if (last == null || _scanSaved) return null;
+    Widget delta(String label, int before, int now) {
+      final d = now - before;
+      final c = d > 0 ? kGreen : (d < 0 ? Colors.redAccent : Colors.white60);
+      return Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 11, color: Colors.white54)),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Text('$before → $now', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                const SizedBox(width: 6),
+                Text(d > 0 ? '+$d' : '$d', style: TextStyle(color: c, fontWeight: FontWeight.w900)),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return GlassCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.trending_up_rounded, color: kGreen, size: 20),
+              const SizedBox(width: 8),
+              Text('Since your scan on ${last.time.day} ${m[last.time.month - 1]}',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              delta('Posture', last.report.score, r.score),
+              if (r.overall > 0 && last.report.overall > 0) delta('Overall', last.report.overall, r.overall),
+            ],
           ),
         ],
       ),
@@ -1113,8 +1534,8 @@ class _SilhouettePainter extends CustomPainter {
       ..strokeWidth = 2.4
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
-      ..color = Colors.white.withOpacity(0.30);
-    final fill = Paint()..color = Colors.white.withOpacity(0.04);
+      ..color = kGreen.withOpacity(0.55);
+    final fill = Paint()..color = kGreen.withOpacity(0.06);
 
     final headR = h * 0.055;
     final headC = Offset(cx, top + headR);
@@ -1152,4 +1573,189 @@ class _SilhouettePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SilhouettePainter old) => false;
+}
+
+/// The scan room behind the pod: dark gym glow, light beams, neon lines,
+/// a perspective floor and slowly rising particles.
+class _ChamberPainter extends CustomPainter {
+  _ChamberPainter(this.t);
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF0A0F0B), Color(0xFF111A13), Color(0xFF0E120F)],
+          stops: [0, 0.45, 1],
+        ).createShader(rect),
+    );
+    // Green glow behind the pod
+    final g1 = Rect.fromCircle(center: Offset(w / 2, h * 0.30), radius: w * 0.75);
+    canvas.drawCircle(g1.center, w * 0.75,
+        Paint()..shader = RadialGradient(colors: [kGreen.withOpacity(0.20), Colors.transparent]).createShader(g1));
+    // Warm glow low right
+    final g2 = Rect.fromCircle(center: Offset(w * 0.95, h * 0.78), radius: w * 0.6);
+    canvas.drawCircle(g2.center, w * 0.6,
+        Paint()..shader = RadialGradient(colors: [kOrange.withOpacity(0.10), Colors.transparent]).createShader(g2));
+    // Wall slats
+    final slat = Paint()..color = Colors.white.withOpacity(0.025);
+    for (var x = 0.0; x < w; x += 26) {
+      canvas.drawRect(Rect.fromLTWH(x, 0, 12, h * 0.62), slat);
+    }
+    // Neon strips like a gym wall
+    for (final y in [h * 0.14, h * 0.60]) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, y, w, 2),
+        Paint()
+          ..color = kGreen.withOpacity(0.55)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+      );
+      canvas.drawRect(Rect.fromLTWH(0, y, w, 1), Paint()..color = kGreen.withOpacity(0.8));
+    }
+    // Light beams from the ceiling
+    for (var i = 0; i < 3; i++) {
+      final cx = w * (0.2 + 0.3 * i);
+      final sway = math.sin((t + i / 3) * 2 * math.pi) * 6;
+      final path = Path()
+        ..moveTo(cx - 10 + sway, 0)
+        ..lineTo(cx + 10 + sway, 0)
+        ..lineTo(cx + 70, h * 0.62)
+        ..lineTo(cx - 70, h * 0.62)
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.white.withOpacity(0.06), Colors.transparent],
+          ).createShader(Rect.fromLTWH(cx - 70, 0, 140, h * 0.62)),
+      );
+    }
+    // Perspective floor grid
+    final horizon = h * 0.62;
+    final grid = Paint()
+      ..color = kGreen.withOpacity(0.07)
+      ..strokeWidth = 1;
+    for (var i = -10; i <= 10; i++) {
+      canvas.drawLine(Offset(w / 2 + i * 12, horizon), Offset(w / 2 + i * w * 0.22, h), grid);
+    }
+    for (var j = 1; j <= 8; j++) {
+      final y = horizon + (h - horizon) * math.pow(j / 8, 1.8).toDouble();
+      canvas.drawLine(Offset(0, y), Offset(w, y), grid);
+    }
+    // Rising particles
+    final dot = Paint();
+    for (var i = 0; i < 26; i++) {
+      final seed = (i * 0.6180339) % 1.0;
+      final x = w * ((i * 0.37 + seed) % 1.0);
+      final y = h * (1 - ((t * 0.35 + seed * 1.7 + i * 0.09) % 1.0));
+      dot.color = (i % 4 == 0 ? kOrange : kGreen).withOpacity(0.10 + 0.25 * ((i % 5) / 5));
+      canvas.drawCircle(Offset(x, y), 1.2 + (i % 3) * 0.6, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ChamberPainter old) => old.t != t;
+}
+
+/// Neon rim that glows around the pod, plus four corner brackets.
+class _PodFramePainter extends CustomPainter {
+  _PodFramePainter(this.t, this.active);
+  final double t;
+  final bool active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(4);
+    final rr = RRect.fromRectAndRadius(rect, const Radius.circular(38));
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = active ? 3 : 2.2
+        ..shader = SweepGradient(
+          transform: GradientRotation(t * 2 * math.pi),
+          colors: [
+            kGreen.withOpacity(0.9),
+            kGreen.withOpacity(0.08),
+            kOrange.withOpacity(0.5),
+            kGreen.withOpacity(0.08),
+            kGreen.withOpacity(0.9),
+          ],
+        ).createShader(rect),
+    );
+    final pulse = active ? 0.6 + 0.4 * math.sin(t * 4 * math.pi).abs() : 0.85;
+    final b = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round
+      ..color = kGreen.withOpacity(pulse);
+    const len = 26.0, inset = 14.0;
+    final l = rect.left + inset, r = rect.right - inset, tp = rect.top + inset, bt = rect.bottom - inset;
+    for (final c in [
+      [Offset(l, tp + len), Offset(l, tp), Offset(l + len, tp)],
+      [Offset(r - len, tp), Offset(r, tp), Offset(r, tp + len)],
+      [Offset(l, bt - len), Offset(l, bt), Offset(l + len, bt)],
+      [Offset(r - len, bt), Offset(r, bt), Offset(r, bt - len)],
+    ]) {
+      canvas.drawPath(
+          Path()
+            ..moveTo(c[0].dx, c[0].dy)
+            ..lineTo(c[1].dx, c[1].dy)
+            ..lineTo(c[2].dx, c[2].dy),
+          b);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PodFramePainter old) => old.t != t || old.active != active;
+}
+
+/// Glowing round platform under the pod with a turning dashed ring.
+class _PlatformPainter extends CustomPainter {
+  _PlatformPainter(this.t, this.active);
+  final double t;
+  final bool active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final outer = Rect.fromCenter(center: c, width: size.width, height: size.height);
+    final inner = Rect.fromCenter(center: c, width: size.width * 0.78, height: size.height * 0.66);
+    canvas.drawOval(
+      outer,
+      Paint()
+        ..shader = RadialGradient(colors: [kGreen.withOpacity(active ? 0.45 : 0.28), Colors.transparent])
+            .createShader(outer),
+    );
+    canvas.drawOval(
+      inner,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = kGreen.withOpacity(0.8)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5),
+    );
+    const dashes = 40;
+    const step = 2 * math.pi / dashes;
+    final rot = t * 2 * math.pi * (active ? 1 : 0.25);
+    final dp = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round
+      ..color = kGreen.withOpacity(0.55);
+    for (var i = 0; i < dashes; i++) {
+      canvas.drawArc(outer.deflate(4), rot + i * step, step * 0.45, false, dp);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PlatformPainter old) => old.t != t || old.active != active;
 }

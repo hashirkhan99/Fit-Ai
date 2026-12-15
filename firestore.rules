@@ -1,0 +1,49 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Private data: each user can only read and write their own profile and meals.
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Community posts: everyone signed in can read; only the author can create or delete.
+    // Other people may only change the like list and comment counter.
+    match /posts/{postId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likedBy', 'commentCount']);
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow read: if request.auth != null;
+        allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+        allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+      }
+    }
+
+    // Stories (the app hides them after 24 hours).
+    match /stories/{storyId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+    }
+
+    // Fitness Hub: any signed-in user can read, add, edit and delete.
+    match /challenges/{id} {
+      allow read, write: if request.auth != null;
+    }
+    match /announcements/{id} {
+      allow read, write: if request.auth != null;
+    }
+    match /workout_schedule/{id} {
+      allow read, write: if request.auth != null;
+    }
+
+    // Push notification token: each user manages only their own.
+    match /device_tokens/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}

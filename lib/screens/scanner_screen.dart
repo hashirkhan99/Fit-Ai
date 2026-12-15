@@ -43,7 +43,8 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   Future<void> _captureOrPick(ImageSource source) async {
-    final XFile? file = await _picker.pickImage(source: source);
+    final XFile? file = await _picker.pickImage(
+        source: source, maxWidth: 1024, maxHeight: 1024, imageQuality: 80);
     if (file == null) return;
 
     final bytes = await file.readAsBytes();
@@ -65,7 +66,9 @@ class _ScannerScreenState extends State<ScannerScreen>
           SnackBar(
             backgroundColor: Colors.redAccent,
             behavior: SnackBarBehavior.floating,
-            content: Text('Could not analyze this photo: $e'),
+            content: Text(e is NotFoodException
+                ? e.message
+                : 'Could not analyze this photo: ${e.toString().replaceFirst('Exception: ', '')}'),
           ),
         );
       }
