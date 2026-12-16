@@ -77,6 +77,16 @@ class _ScannerScreenState extends State<ScannerScreen>
     }
   }
 
+  /// Clears the photo and result, back to the start: camera or gallery.
+  void _reset() {
+    setState(() {
+      _bytes = null;
+      _meal = null;
+      _saved = false;
+      _loading = false;
+    });
+  }
+
   void _save() {
     if (_meal == null || _saved) return;
     MealStore.instance.add(_meal!).catchError((e) {
@@ -371,7 +381,7 @@ class _ScannerScreenState extends State<ScannerScreen>
           const SizedBox(height: 20),
           Row(
             children: [
-              _glassIconButton(Icons.refresh_rounded, () => _captureOrPick(ImageSource.camera)),
+              _deleteButton(_reset),
               const SizedBox(width: 12),
               Expanded(
                 child: _primaryButton(
@@ -432,6 +442,24 @@ class _ScannerScreenState extends State<ScannerScreen>
         onPressed: onTap,
         icon: Icon(icon, size: 20),
         label: Text(label, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+      ),
+    );
+  }
+
+  Widget _deleteButton(VoidCallback onTap) {
+    return GlassCard(
+      onTap: onTap,
+      radius: 26,
+      blur: 12,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 21),
+          SizedBox(width: 6),
+          Text('Delete',
+              style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800, fontSize: 14)),
+        ],
       ),
     );
   }

@@ -46,6 +46,14 @@ class GymSearchResult {
   final bool fromGoogle;
 }
 
+/// A place on the map. [approximate] is true for a city-level guess.
+class GeoPoint {
+  const GeoPoint(this.latitude, this.longitude, {this.approximate = false});
+  final double latitude;
+  final double longitude;
+  final bool approximate;
+}
+
 /// A problem the user can fix (location off, permission refused).
 class LocationProblem implements Exception {
   const LocationProblem(this.message, {this.openSettings = false, this.openLocation = false});
@@ -71,7 +79,7 @@ class GymFinder {
     'Accept': 'application/json',
   };
 
-  static Future<Position> currentPosition() async {
+  static Future<GeoPoint> currentPosition() async {
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw const LocationProblem('Your location is switched off. Turn it on to find gyms near you.',
           openLocation: true);
@@ -86,36 +94,75 @@ class GymFinder {
           'Location permission is blocked. Allow it in the app settings to find gyms near you.',
           openSettings: true);
     }
-    // A fix from the last 20 minutes is close enough for "gyms near me"
-    // and makes the screen open instantly.
-    Position? last;
-    try {
-      last = await Geolocator.getLastKnownPosition(forceAndroidLocationManager: true);
-    } catch (_) {}
-    if (last != null && DateTime.now().difference(last.timestamp).inMinutes < 20) return last;
 
-    // Android's own LocationManager, not Google's fused provider: the fused
-    // one keeps showing the "Location Accuracy" dialog and fails completely
-    // when the user taps "No thanks", even with GPS working.
-    final settings = Platform.isAndroid
-        ? AndroidSettings(
-            accuracy: LocationAccuracy.medium,
-            forceLocationManager: true,
-            timeLimit: const Duration(seconds: 20),
-          )
-        : const LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 20));
-    try {
-      return await Geolocator.getCurrentPosition(locationSettings: settings);
-    } catch (_) {
-      if (last != null) return last;
+    // 1. A recent fix (last 30 min) from either provider: instant.
+    Position? last;
+    for (final lm in const [false, true]) {
       try {
-        final any = await Geolocator.getLastKnownPosition();
-        if (any != null) return any;
+        final p = await Geolocator.getLastKnownPosition(forceAndroidLocationManager: lm);
+        if (p != null && (last == null || p.timestamp.isAfter(last.timestamp))) last = p;
       } catch (_) {}
-      throw const LocationProblem(
-          'Could not get your location. Please try again outside or near a window, '
-          'or open Google Maps below.');
     }
+    if (last != null && DateTime.now().difference(last.timestamp).inMinutes < 30) {
+      return GeoPoint(last.latitude, last.longitude);
+    }
+
+    // 2. Ask Google's fused provider AND Android's own GPS/network provider
+    // at the same time; the first answer wins. Phones differ: on some only
+    // the fused one gives a fix indoors, on others it shows a dialog and
+    // fails when the user taps "No thanks".
+    final fresh = await _firstFix(const Duration(seconds: 15));
+    if (fresh != null) return GeoPoint(fresh.latitude, fresh.longitude);
+    if (last != null) return GeoPoint(last.latitude, last.longitude);
+
+    // 3. Rough city-level position from the internet connection.
+    final ip = await _ipLocation();
+    if (ip != null) return ip;
+    throw const LocationProblem(
+        'Could not get your location. Please try again outside or near a window, '
+        'or open Google Maps below.');
+  }
+
+  static Future<Position?> _firstFix(Duration limit) async {
+    final done = Completer<Position?>();
+    var failed = 0;
+    final tries = <Future<Position>>[
+      Geolocator.getCurrentPosition(
+          locationSettings: LocationSettings(accuracy: LocationAccuracy.low, timeLimit: limit)),
+      if (Platform.isAndroid)
+        Geolocator.getCurrentPosition(
+            locationSettings: AndroidSettings(
+                accuracy: LocationAccuracy.low, forceLocationManager: true, timeLimit: limit)),
+    ];
+    for (final t in tries) {
+      t.then((p) {
+        if (!done.isCompleted) done.complete(p);
+      }).catchError((Object _) {
+        failed++;
+        if (failed == tries.length && !done.isCompleted) done.complete(null);
+      });
+    }
+    return done.future.timeout(limit + const Duration(seconds: 3), onTimeout: () => null);
+  }
+
+  /// City-level position from the IP address (two free services).
+  static Future<GeoPoint?> _ipLocation() async {
+    const sources = [
+      ['https://ipwho.is/', 'latitude', 'longitude'],
+      ['https://ipapi.co/json/', 'latitude', 'longitude'],
+    ];
+    for (final s in sources) {
+      try {
+        final res = await http.get(Uri.parse(s[0]), headers: _headers).timeout(const Duration(seconds: 8));
+        if (res.statusCode != 200) continue;
+        final d = jsonDecode(utf8.decode(res.bodyBytes));
+        final la = d is Map ? d[s[1]] : null, lo = d is Map ? d[s[2]] : null;
+        if (la is num && lo is num && (la != 0 || lo != 0)) {
+          return GeoPoint(la.toDouble(), lo.toDouble(), approximate: true);
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   /// Gyms around [lat],[lon], nearest first. Uses Google Places when a key

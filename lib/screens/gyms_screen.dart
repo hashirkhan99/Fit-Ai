@@ -18,6 +18,7 @@ class _GymsScreenState extends State<GymsScreen> {
   String? _error;
   LocationProblem? _problem;
   double? _lat, _lon; // kept even when the gym search fails, for Google Maps
+  bool _approximate = false; // position is only a city-level guess
 
   @override
   void initState() {
@@ -35,7 +36,10 @@ class _GymsScreenState extends State<GymsScreen> {
       final pos = await GymFinder.currentPosition();
       _lat = pos.latitude;
       _lon = pos.longitude;
-      final r = await GymFinder.nearbyAt(pos.latitude, pos.longitude);
+      _approximate = pos.approximate;
+      // Never spin forever: the free map servers can be very slow.
+      final r = await GymFinder.nearbyAt(pos.latitude, pos.longitude)
+          .timeout(const Duration(seconds: 60));
       if (mounted) setState(() => _result = r);
     } on LocationProblem catch (p) {
       if (mounted) setState(() => _problem = p);
@@ -108,7 +112,9 @@ class _GymsScreenState extends State<GymsScreen> {
                 else if (r != null) ...[
                   Padding(
                     padding: const EdgeInsets.only(left: 4, bottom: 10),
-                    child: Text('${r.gyms.length} found within ${r.radiusKm} km • nearest first',
+                    child: Text(
+                        '${r.gyms.length} found within ${r.radiusKm} km • nearest first'
+                        '${_approximate ? ' • around your city (GPS not available)' : ''}',
                         style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
                   ),
                   for (final g in r.gyms)
