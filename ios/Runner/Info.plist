@@ -81,6 +81,10 @@
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Fitai uses your location to show gyms near you.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Fitai uses the microphone so you can ask the AI coach by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Fitai turns your voice into text for the AI coach.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Fitai uses the camera to scan your meals and your body.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/ai_chat_service.dart';
 import '../services/meal_store.dart';
+import '../services/voice_service.dart';
 import '../widgets/ai_widgets.dart';
 import '../widgets/glass_widgets.dart';
 
@@ -22,7 +23,11 @@ class _AiScreenState extends State<AiScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   bool _thinking = false;
+  bool _streaming = false; // answer still arriving
+  bool _listening = false; // microphone is on
+  bool _byVoice = false; // the last question was spoken
   String? _error;
+  final _voice = VoiceService.instance;
 
   static const _suggestions = [
     'Build me a high-protein dinner plan',
@@ -35,10 +40,19 @@ class _AiScreenState extends State<AiScreen> {
   void initState() {
     super.initState();
     _input.addListener(() => setState(() {}));
+    _voice.onSpeakingChanged = () {
+      if (mounted) setState(() {});
+    };
+    _voice.loadSettings().then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _voice.onSpeakingChanged = null;
+    _voice.stop();
+    _voice.stopListening();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -57,9 +71,11 @@ class _AiScreenState extends State<AiScreen> {
     });
   }
 
-  Future<void> _send([String? preset]) async {
+  Future<void> _send([String? preset, bool fromVoice = false]) async {
     final text = (preset ?? _input.text).trim();
     if (text.isEmpty || _thinking) return;
+    _byVoice = fromVoice;
+    _voice.stop();
     _input.clear();
     setState(() => _msgs.add(_Msg(true, text)));
     await _ask();
@@ -75,6 +91,7 @@ class _AiScreenState extends State<AiScreen> {
 
     var started = false;
     final buffer = StringBuffer();
+    _streaming = true;
     try {
       await for (final chunk in AiChatService.askStream(turns, MealStore.instance)) {
         if (!mounted) return;
@@ -99,12 +116,69 @@ class _AiScreenState extends State<AiScreen> {
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
       }
     } finally {
-      if (mounted) setState(() => _thinking = false);
+      if (mounted) {
+        setState(() {
+          _thinking = false;
+          _streaming = false;
+        });
+      }
       _scrollDown();
+      // Spoken question: answer out loud too.
+      if (started && _byVoice && _voice.autoSpeak && mounted) {
+        _voice.speak(buffer.toString());
+      }
     }
   }
 
+  // ======================= VOICE =======================
+
+  Future<void> _toggleMic() async {
+    if (_listening) {
+      await _voice.stopListening();
+      if (mounted) setState(() => _listening = false);
+      return;
+    }
+    if (_thinking) return;
+    setState(() => _listening = true);
+    final err = await _voice.listen(
+      onWords: (w) {
+        if (!mounted) return;
+        _input.text = w;
+        _input.selection = TextSelection.collapsed(offset: w.length);
+      },
+      onDone: (w) {
+        if (!mounted) return;
+        setState(() => _listening = false);
+        if (w.trim().isNotEmpty) _send(w, true);
+      },
+      onStopped: () {
+        if (mounted && _listening) setState(() => _listening = false);
+      },
+    );
+    if (err != null && mounted) {
+      setState(() => _listening = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Colors.redAccent,
+        content: Text(err),
+      ));
+    }
+  }
+
+  void _cycleLang() {
+    final i = kVoiceLangs.indexOf(_voice.lang);
+    _voice.setLang(kVoiceLangs[(i + 1) % kVoiceLangs.length]);
+    setState(() {});
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 2),
+      content: Text('Voice language: ${const {'en': 'English', 'ur': 'Urdu', 'hi': 'Hindi'}[_voice.lang.code]}'),
+    ));
+  }
+
   void _newChat() {
+    _voice.stop();
     setState(() {
       _msgs.clear();
       _error = null;
@@ -210,6 +284,18 @@ class _AiScreenState extends State<AiScreen> {
               ],
             ),
           ),
+          GlassCard(
+            onTap: () => setState(() => _voice.setAutoSpeak(!_voice.autoSpeak)),
+            radius: 22,
+            blur: 12,
+            padding: const EdgeInsets.all(10),
+            child: Icon(
+              _voice.autoSpeak ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+              size: 18,
+              color: _voice.autoSpeak ? kGreen : Colors.white54,
+            ),
+          ),
+          const SizedBox(width: 8),
           if (_msgs.isNotEmpty)
             GlassCard(
               onTap: _newChat,
@@ -370,7 +456,16 @@ class _AiScreenState extends State<AiScreen> {
                 ),
                 border: Border.all(color: Colors.white.withOpacity(0.08)),
               ),
-              child: _richReply(m.text),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _richReply(m.text),
+                  if (!(_streaming && identical(m, _msgs.last))) ...[
+                    const SizedBox(height: 8),
+                    _listenButton(m.text),
+                  ],
+                ],
+              ),
             ),
           ),
         ],
@@ -413,6 +508,31 @@ class _AiScreenState extends State<AiScreen> {
                   style: TextStyle(
                       color: kGreen, fontWeight: FontWeight.w800, fontSize: 13)),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _listenButton(String text) {
+    final on = _voice.speaking == text;
+    return GestureDetector(
+      onTap: () => on ? _voice.stop() : _voice.speak(text),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: on ? kGreen.withOpacity(0.22) : Colors.white.withOpacity(0.07),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(on ? Icons.stop_rounded : Icons.volume_up_rounded,
+                size: 15, color: on ? kGreen : Colors.white70),
+            const SizedBox(width: 5),
+            Text(on ? 'Stop' : 'Listen',
+                style: TextStyle(
+                    fontSize: 12, fontWeight: FontWeight.w700, color: on ? kGreen : Colors.white70)),
           ],
         ),
       ),
@@ -478,9 +598,22 @@ class _AiScreenState extends State<AiScreen> {
       blur: 18,
       tint: Colors.black,
       opacity: 0.22,
-      padding: const EdgeInsets.fromLTRB(18, 4, 6, 4),
+      padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
       child: Row(
         children: [
+          GestureDetector(
+            onTap: _listening ? null : _cycleLang,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(_voice.lang.label,
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: kGreen)),
+            ),
+          ),
+          const SizedBox(width: 8),
           Expanded(
             child: TextField(
               controller: _input,
@@ -490,8 +623,8 @@ class _AiScreenState extends State<AiScreen> {
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => _send(),
               style: const TextStyle(fontSize: 15),
-              decoration: const InputDecoration(
-                hintText: 'Ask about nutrition...',
+              decoration: InputDecoration(
+                hintText: _listening ? 'Listening... speak now' : 'Ask or tap the mic...',
                 hintStyle: TextStyle(color: Colors.white38),
                 border: InputBorder.none,
                 isCollapsed: true,
@@ -500,6 +633,24 @@ class _AiScreenState extends State<AiScreen> {
             ),
           ),
           const SizedBox(width: 8),
+          if (!canSend && !_thinking)
+            GestureDetector(
+              onTap: _toggleMic,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _listening ? Colors.redAccent : Colors.white.withOpacity(0.12),
+                  boxShadow: _listening
+                      ? [BoxShadow(color: Colors.redAccent.withOpacity(0.55), blurRadius: 18)]
+                      : null,
+                ),
+                child: Icon(_listening ? Icons.stop_rounded : Icons.mic_rounded,
+                    size: 22, color: Colors.white),
+              ),
+            )
+          else
           GestureDetector(
             onTap: canSend ? _send : null,
             child: AnimatedContainer(
