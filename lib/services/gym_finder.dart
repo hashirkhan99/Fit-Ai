@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
-import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'dart:math' as math;
 import 'package:url_launcher/url_launcher.dart';
 import '../config/ai_config.dart';
@@ -129,7 +129,7 @@ class GymFinder {
     final tries = <Future<Position>>[
       Geolocator.getCurrentPosition(
           locationSettings: LocationSettings(accuracy: LocationAccuracy.low, timeLimit: limit)),
-      if (Platform.isAndroid)
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
         Geolocator.getCurrentPosition(
             locationSettings: AndroidSettings(
                 accuracy: LocationAccuracy.low, forceLocationManager: true, timeLimit: limit)),
@@ -383,7 +383,7 @@ class GymFinder {
   /// geo: link opens the Maps app straight into a "gym" search at that
   /// spot; the web link is the fallback (and the iPhone path).
   static Future<bool> searchInMaps(double? lat, double? lon) async {
-    if (Platform.isAndroid) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       final geo = lat == null
           ? Uri.parse('geo:0,0?q=${Uri.encodeComponent('gym near me')}')
           : Uri.parse('geo:$lat,$lon?q=${Uri.encodeComponent('gym')}&z=14');
