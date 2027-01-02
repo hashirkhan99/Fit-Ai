@@ -1,0 +1,28 @@
+import 'package:firebase_auth/firebase_auth.dart';
+
+class AiBackend {
+  static Uri endpoint(String model, {required bool stream}) {
+    const base = String.fromEnvironment('FITAI_AI_URL',
+        defaultValue: 'http://127.0.0.1:8787');
+    final uri = Uri.parse(base);
+    if (uri.scheme != 'https' &&
+        !(uri.scheme == 'http' && uri.host == '127.0.0.1')) {
+      throw StateError('Use HTTPS for a remote AI backend.');
+    }
+    return uri.replace(path: '/ai', queryParameters: {
+      'model': model,
+      'stream': stream ? '1' : '0',
+    });
+  }
+
+  static Future<Map<String, String>> headers() async {
+    final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+    if (token == null || token.isEmpty) {
+      throw Exception('Sign in to use Fit AI.');
+    }
+    return {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+  }
+}

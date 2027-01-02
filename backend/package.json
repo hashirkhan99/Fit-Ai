@@ -1,0 +1,1 @@
+{"name":"fitai-backend","private":true,"type":"module","scripts":{"test":"node --test","start":"node server.js"},"dependencies":{"firebase-admin":"^14.7.0"}}

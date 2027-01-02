@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../config/ai_config.dart';
+import 'ai_backend.dart';
 import 'meal_store.dart';
 
 class ChatTurn {
@@ -48,9 +49,6 @@ Use these facts when they are relevant to the question.
 
   /// Streams the answer in pieces, so the first words show up almost immediately.
   static Stream<String> askStream(List<ChatTurn> history, MealStore store) async* {
-    if (kGeminiApiKey.isEmpty) {
-      throw Exception('Set GEMINI_API_KEY at build time');
-    }
     final turns = history.length > 12 ? history.sublist(history.length - 12) : history;
     final body = <String, dynamic>{
       'systemInstruction': {
@@ -108,18 +106,15 @@ Use these facts when they are relevant to the question.
 
   static Future<http.StreamedResponse> _open(
       http.Client client, String model, Map<String, dynamic> body) async {
-    final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse');
+    final uri = AiBackend.endpoint(model, stream: true);
+    final headers = await AiBackend.headers();
 
     // Low "thinking" makes answers much faster. If a model rejects it, retry without.
     for (final withThinking in [true, false]) {
       final config = Map<String, dynamic>.from(body['generationConfig'] as Map);
       if (withThinking) config['thinkingConfig'] = {'thinkingLevel': 'low'};
       final req = http.Request('POST', uri)
-        ..headers.addAll({
-          'Content-Type': 'application/json',
-          'x-goog-api-key': kGeminiApiKey,
-        })
+        ..headers.addAll(headers)
         ..body = jsonEncode({...body, 'generationConfig': config});
 
       final http.StreamedResponse res;
@@ -152,7 +147,7 @@ Use these facts when they are relevant to the question.
       }
       if (res.statusCode == 404) throw _SkipModel();
       if (res.statusCode == 400 && low.contains('api key')) {
-        throw Exception('The Gemini API key is not valid. Check GEMINI_API_KEY.');
+        throw Exception('The AI service needs configuration.');
       }
       throw Exception(msg.isNotEmpty ? msg : 'AI error (${res.statusCode}).');
     }

@@ -1,7 +1,3 @@
-/// Supply GEMINI_API_KEY at build time for local development.
-/// Get one for free at https://aistudio.google.com/apikey
-const kGeminiApiKey = String.fromEnvironment('GEMINI_API_KEY');
-
 /// Model used by the nutrition chat. Google retires older models, so if you see
 /// a "model not found" error, look up the current Flash model name in
 /// Google AI Studio and put it here.

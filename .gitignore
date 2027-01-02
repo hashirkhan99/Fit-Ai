@@ -50,3 +50,6 @@ app.*.map.json
 # Local development credentials
 .env*
 fitai.local.json
+
+/backend/node_modules/
+/backend/*.secret

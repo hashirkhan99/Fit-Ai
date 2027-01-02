@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../config/ai_config.dart';
+import 'ai_backend.dart';
 
 /// One place that talks to Gemini and returns parsed JSON.
 /// If a model is busy or missing it moves on to the next one, so a single
@@ -40,9 +41,6 @@ class GeminiClient {
     int maxTokens = 2048,
     Duration timeout = const Duration(seconds: 40),
   }) async {
-    if (kGeminiApiKey.isEmpty) {
-      throw Exception('Set GEMINI_API_KEY at build time');
-    }
     final body = {
       'contents': [
         {'role': 'user', 'parts': parts}
@@ -71,8 +69,8 @@ class GeminiClient {
   static Future<Map<String, dynamic>> _call(
       String model, Map<String, dynamic> body, Duration timeout,
       {bool thinking = true}) async {
-    final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent');
+    final uri = AiBackend.endpoint(model, stream: false);
+    final headers = await AiBackend.headers();
     // Low "thinking" makes the answer much faster.
     final config = Map<String, dynamic>.from(body['generationConfig'] as Map);
     if (thinking) config['thinkingConfig'] = {'thinkingLevel': 'low'};
@@ -82,10 +80,7 @@ class GeminiClient {
       res = await http
           .post(
             uri,
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': kGeminiApiKey,
-            },
+            headers: headers,
             body: jsonEncode(sendBody),
           )
           .timeout(timeout);
@@ -117,7 +112,7 @@ class GeminiClient {
       }
       if (res.statusCode == 404) throw _SkipModel();
       if (res.statusCode == 400 && low.contains('api key')) {
-        throw Exception('The Gemini API key is not valid. Check GEMINI_API_KEY.');
+        throw Exception('The AI service needs configuration.');
       }
       throw Exception(msg.isNotEmpty ? msg : 'AI error (${res.statusCode}).');
     }
