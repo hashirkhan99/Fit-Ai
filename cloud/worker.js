@@ -38,12 +38,13 @@ export async function handle(req,env,authenticate=verify,send=fetch) {
   const action=stream?'streamGenerateContent?alt=sse':'generateContent';
   try {
     const upstream=await send('https://generativelanguage.googleapis.com/v1beta/models/'+model+':'+action,{
-      method:'POST',redirect:'error',
-      headers:{'Content-Type':'application/json','x-goog-api-key':env.GEMINI_API_KEY},
+      method:'POST',redirect:'manual',
+      headers:{'Content-Type':'application/json','x-goog-api-key':env.GEMINI_API_KEY.trim()},
       body:JSON.stringify({contents:body.contents,systemInstruction:body.systemInstruction,generationConfig})
     });
     if(!upstream.ok){
       await upstream.body?.cancel();
+      if(upstream.status>=300 && upstream.status<400) return fail(502,'Unexpected provider redirect');
       return fail(upstream.status,upstream.status===400&&cfg.thinkingConfig?'Retry without thinking':'AI request failed');
     }
     return new Response(upstream.body,{headers:{'Content-Type':stream?'text/event-stream':'application/json','Cache-Control':'no-store'}});

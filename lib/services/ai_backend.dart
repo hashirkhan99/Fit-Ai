@@ -4,7 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 class AiBackend {
   static Uri endpoint(String model, {required bool stream}) {
     const base = String.fromEnvironment('FITAI_AI_URL',
-        defaultValue: 'http://127.0.0.1:8787');
+        defaultValue: 'https://fitai-b36e1.goldview-alerts.workers.dev');
     final uri = kIsWeb ? Uri.parse(Uri.base.origin) : Uri.parse(base);
     if (uri.scheme != 'https' &&
         !(uri.scheme == 'http' && uri.host == '127.0.0.1')) {

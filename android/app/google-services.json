@@ -14,13 +14,21 @@
       },
       "oauth_client": [
         {
+          "client_id": "894944436375-6iq3640m8brhqbso78lah1shsm0o42r6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.fitai",
+            "certificate_hash": "7ab514fdb9e3cdd85d9cf9c1af9874372c47df5a"
+          }
+        },
+        {
           "client_id": "894944436375-8ev82oe1bnlfaiajejpn8ieb1u53usdj.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "LOCAL_FIREBASE_ANDROID_API_KEY"
+          "current_key": "AIzaSyBLtDNhZpPGBRE99zDyXPaXBH9Gjd46Pfo"
         }
       ],
       "services": {

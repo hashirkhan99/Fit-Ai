@@ -11,7 +11,11 @@ import '../utils/constants.dart';
 /// Android itself, so there is nothing to do here beyond waking Firebase.
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await Firebase.initializeApp(
+    options: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? null
+        : DefaultFirebaseOptions.currentPlatform,
+  );
 }
 
 /// A push or alert in a form the rest of the app can use without importing

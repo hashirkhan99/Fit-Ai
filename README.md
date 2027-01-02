@@ -1,23 +1,22 @@
-# fitai
+# Fit AI
 
-A new Flutter project.
+[Open Fit AI](https://fitai-b36e1.goldview-alerts.workers.dev/) to track meals and workouts, scan food photos, and use nutrition chat. Sign in before using AI. The service sends AI requests, including any attached images and meal context, to Gemini.
 
-## Getting Started
+## Build the Android app
 
-This project is a starting point for a Flutter application.
+Install Flutter and the Android SDK (compile SDK 37), then run:
 
-A few resources to get you started if this is your first Flutter project:
+```sh
+flutter pub get
+flutter build apk --release
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+The universal APK is at `build/app/outputs/flutter-apk/app-release.apk`. This project uses the local Android debug signing certificate for test distribution. For an update, keep the same signing certificate and increase the version code. Use a dedicated upload key before publishing to the Play Store.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Android reads the Firebase client configuration in `android/app/google-services.json`. A build from this source uses the shared Fit AI project and Cloudflare backend. No Gemini credential is needed to build or run the app. Email sign-in is available. Google sign-in on a build signed with a different certificate requires registering that certificate with the Firebase project owner.
 
-## Local configuration
+## AI and hosting
 
-Use your own Firebase project. Run `flutterfire configure` locally and keep your generated configuration out of commits. The checked-in Android google-services.json contains a placeholder. If using the supplied Dart options, set FIREBASE_WEB_API_KEY, FIREBASE_ANDROID_API_KEY, FIREBASE_IOS_API_KEY, FIREBASE_MACOS_API_KEY and FIREBASE_WINDOWS_API_KEY for the platforms you use.
+The Android client sends a Firebase ID token over HTTPS to the [Cloudflare Worker](cloud/README.md). The Worker checks the token, limits calls per account, and reads the Gemini credential from a server-side secret. Web clients call the same origin. Do not pass Gemini keys to Flutter. Gym search defaults to OpenStreetMap.
 
-Run the [AI backend](backend/README.md) separately for chat, scanning and plans. Only the backend handles the Gemini credential. The optional Places integration uses GOOGLE_PLACES_API_KEY and defaults to OpenStreetMap when omitted.
+For an independent deployment, use your own Firebase project and update the Firebase project ID and allowed issuer in the Worker. Set your own HTTPS endpoint with `--dart-define=FITAI_AI_URL=https://your-service.example`. For [local development](backend/README.md), use `--dart-define=FITAI_AI_URL=http://127.0.0.1:8787` and USB port forwarding on Android. Other platforms use the Firebase options in `lib/firebase_options.dart`.

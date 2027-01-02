@@ -25,7 +25,12 @@ import 'widgets/glass_widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  // Android reads the Firebase client configuration from google-services.json.
+  await Firebase.initializeApp(
+    options: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? null
+        : DefaultFirebaseOptions.currentPlatform,
+  );
   if (!kIsWeb) {
     // Must be registered before runApp so pushes reach a closed app.
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
